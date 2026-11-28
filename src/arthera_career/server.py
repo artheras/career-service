@@ -8,6 +8,7 @@ import sys
 from typing import Any
 
 from .career_ops import (
+    fetch_ats_jobs,
     ingest_job_postings,
     match_job_description,
     parse_resume,
@@ -94,6 +95,13 @@ TOOL_DISPATCHERS: dict[str, Any] = {
         raw_content=args.get("raw_content"),
         limit=int(args.get("limit", 20)),
         workspace_root=args.get("workspace_root"),
+    ),
+    "career_fetch_ats_jobs": lambda args: fetch_ats_jobs(
+        provider=args["provider"],
+        board_token=args["board_token"],
+        query=args.get("query"),
+        limit=int(args.get("limit", 20)),
+        raw_payload=args.get("raw_payload"),
     ),
 }
 
@@ -204,6 +212,24 @@ def create_fastmcp_server() -> Any:
             source_path=source_path,
             source_url=source_url,
             raw_content=raw_content,
+            limit=limit,
+        )
+
+    @mcp.tool(
+        name="career_fetch_ats_jobs",
+        description="Fetch and normalize public Greenhouse or Lever job boards (requires CAREER_NETWORK=1 for live HTTP).",
+        annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True),
+    )
+    def career_fetch_ats_jobs_tool(
+        provider: str,
+        board_token: str,
+        query: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        return fetch_ats_jobs(
+            provider=provider,
+            board_token=board_token,
+            query=query,
             limit=limit,
         )
 

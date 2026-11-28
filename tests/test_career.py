@@ -14,6 +14,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from arthera_career.career_ops import (  # noqa: E402
+    fetch_ats_jobs,
     ingest_job_postings,
     match_job_description,
     parse_resume,
@@ -208,3 +209,49 @@ def test_ingest_job_postings_rss_json_and_offline_guard(tmp_path: Path, monkeypa
     assert json_res["ok"] is True
     assert json_res["jobs"][0]["company"] == "Beta"
     assert "mcp" in json_res["jobs"][0]["skills"]
+
+
+def test_fetch_ats_jobs_greenhouse_lever_and_offline_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CAREER_NETWORK", raising=False)
+    blocked = fetch_ats_jobs(provider="greenhouse", board_token="anthropic")
+    assert blocked["ok"] is False
+    assert blocked["error"] == "network_disabled"
+
+    gh_payload = json.dumps({
+        "jobs": [
+            {
+                "title": "Distributed Systems Engineer",
+                "location": {"name": "San Francisco"},
+                "absolute_url": "https://boards.greenhouse.io/acme/jobs/1",
+                "content": "<p>Build services in Rust, Go, and Kubernetes.</p>",
+            },
+            {
+                "title": "Account Executive",
+                "location": {"name": "New York"},
+                "absolute_url": "https://boards.greenhouse.io/acme/jobs/2",
+                "content": "<p>Enterprise sales.</p>",
+            },
+        ]
+    })
+    gh_res = fetch_ats_jobs(
+        provider="greenhouse",
+        board_token="acme",
+        query="rust",
+        raw_payload=gh_payload,
+    )
+    assert gh_res["ok"] is True
+    assert gh_res["count"] == 1
+    assert {"rust", "go", "kubernetes"}.issubset(set(gh_res["jobs"][0]["skills"]))
+
+    lever_payload = json.dumps([
+        {
+            "text": "ML Platform Engineer",
+            "categories": {"location": "Remote"},
+            "hostedUrl": "https://jobs.lever.co/beta/123",
+            "descriptionPlain": "Python, PyTorch, Docker, and FastAPI.",
+        }
+    ])
+    lever_res = fetch_ats_jobs(provider="lever", board_token="beta", raw_payload=lever_payload)
+    assert lever_res["ok"] is True
+    assert lever_res["jobs"][0]["location"] == "Remote"
+    assert {"python", "pytorch", "docker", "fastapi"}.issubset(set(lever_res["jobs"][0]["skills"]))

@@ -537,3 +537,88 @@ def ingest_job_postings(
         "count": len(jobs),
         "jobs": jobs,
     }
+
+
+def fetch_ats_jobs(
+    *,
+    provider: str,
+    board_token: str,
+    query: str | None = None,
+    limit: int = 20,
+    raw_payload: str | None = None,
+) -> dict[str, Any]:
+    """Fetch and normalize public ATS job boards (Greenhouse or Lever)."""
+    prov = provider.strip().lower()
+    if prov not in {"greenhouse", "lever"}:
+        raise ValueError("provider must be 'greenhouse' or 'lever'.")
+    token = re.sub(r"[^A-Za-z0-9._-]", "", board_token.strip())
+    if not token:
+        raise ValueError("board_token must not be empty.")
+
+    if prov == "greenhouse":
+        endpoint = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"
+    else:
+        endpoint = f"https://api.lever.co/v0/postings/{token}?mode=json"
+
+    payload_text = (raw_payload or "").strip()
+    if not payload_text:
+        if os.environ.get("CAREER_NETWORK", "0") != "1":
+            return {
+                "ok": False,
+                "error": "network_disabled",
+                "provider": prov,
+                "endpoint": endpoint,
+                "message": "Set CAREER_NETWORK=1 to query live Greenhouse/Lever boards, or pass raw_payload.",
+            }
+        with urllib.request.urlopen(endpoint, timeout=15) as resp:  # noqa: S310
+            payload_text = resp.read().decode("utf-8", errors="replace").strip()
+
+    parsed = json.loads(payload_text)
+    raw_items = parsed.get("jobs", []) if prov == "greenhouse" else parsed
+    if not isinstance(raw_items, list):
+        raw_items = []
+
+    q_lc = (query or "").strip().lower()
+    max_items = max(1, min(int(limit), 100))
+    jobs: list[dict[str, Any]] = []
+
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        if prov == "greenhouse":
+            title = str(item.get("title") or "").strip()
+            loc_obj = item.get("location") or {}
+            location = str(loc_obj.get("name") or "").strip() if isinstance(loc_obj, dict) else ""
+            url = str(item.get("absolute_url") or "").strip()
+            body = re.sub(r"<[^>]+>", " ", str(item.get("content") or ""))
+        else:
+            title = str(item.get("text") or "").strip()
+            cats = item.get("categories") or {}
+            location = str(cats.get("location") or "").strip() if isinstance(cats, dict) else ""
+            url = str(item.get("hostedUrl") or "").strip()
+            body = re.sub(r"<[^>]+>", " ", str(item.get("descriptionPlain") or item.get("description") or ""))
+
+        searchable = f"{title}\n{location}\n{body}".lower()
+        if q_lc and q_lc not in searchable:
+            continue
+        jobs.append(
+            {
+                "title": title,
+                "company": token,
+                "location": location,
+                "url": url,
+                "skills": _extract_skills(f"{title}\n{body}"),
+                "summary": " ".join(body.split())[:400],
+            }
+        )
+        if len(jobs) >= max_items:
+            break
+
+    return {
+        "ok": True,
+        "provider": prov,
+        "board_token": token,
+        "endpoint": endpoint,
+        "count": len(jobs),
+        "jobs": jobs,
+    }

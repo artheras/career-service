@@ -2,6 +2,7 @@
 
 from .career_ops import (
     VALID_STATUSES,
+    fetch_ats_jobs,
     ingest_job_postings,
     match_job_description,
     parse_resume,
@@ -12,6 +13,7 @@ from .career_ops import (
 
 __all__ = [
     "VALID_STATUSES",
+    "fetch_ats_jobs",
     "ingest_job_postings",
     "match_job_description",
     "parse_resume",
