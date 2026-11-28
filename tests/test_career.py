@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from docx import Document
+
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from arthera_career.career_ops import (  # noqa: E402
+    ingest_job_postings,
+    match_job_description,
+    parse_resume,
+    prepare_application_pack,
+    resolve_workspace_path,
+    track_application,
+)
+from arthera_career.server import (  # noqa: E402
+    _wrap_bearer_auth,
+    handle_jsonrpc_message,
+    main as server_main,
+)
+
+
+def test_workspace_confinement(tmp_path: Path) -> None:
+    ok = resolve_workspace_path("packs/resume.docx", workspace_root=tmp_path)
+    assert ok == (tmp_path / "packs" / "resume.docx").resolve()
+    with pytest.raises(PermissionError):
+        resolve_workspace_path("../outside.docx", workspace_root=tmp_path)
+
+
+def test_parse_resume_text_and_docx(tmp_path: Path) -> None:
+    sample = (
+        "# Alice Zhang\n"
+        "alice@example.com | +1 415 555 0199\n"
+        "Summary\n"
+        "6 years of experience building Python, Rust, PostgreSQL, and Docker systems.\n"
+        "Skills\n"
+        "Python, Rust, FastAPI, Docker, SQL\n"
+    )
+    parsed = parse_resume(resume_text=sample, workspace_root=tmp_path)
+    assert parsed["candidate_name"] == "Alice Zhang"
+    assert parsed["email"] == "alice@example.com"
+    assert parsed["experience_years_hint"] == 6
+    assert {"python", "rust", "postgresql", "docker", "fastapi", "sql"}.issubset(
+        set(parsed["skills"])
+    )
+    assert "Summary" in parsed["sections_detected"]
+
+    docx_path = tmp_path / "resume.docx"
+    doc = Document()
+    doc.add_paragraph("Alice Zhang")
+    doc.add_paragraph("Experienced in Python, Kubernetes, and MCP.")
+    doc.save(docx_path)
+    parsed_docx = parse_resume(resume_path="resume.docx", workspace_root=tmp_path)
+    assert "kubernetes" in parsed_docx["skills"]
+    assert "mcp" in parsed_docx["skills"]
+
+
+def test_match_job_description() -> None:
+    resume = "Bob Lee\n5 years of experience in Python, FastAPI, PostgreSQL, Docker."
+    jd = "Looking for a Backend Engineer with 4+ years of experience in Python, FastAPI, Docker, and Kubernetes."
+    res = match_job_description(
+        jd_text=jd,
+        resume_text=resume,
+        job_title="Senior Backend Engineer",
+        company="Acme AI",
+    )
+    assert res["ok"] is True
+    assert res["match_score"] == 75.0
+    assert res["matched_skills"] == ["python", "fastapi", "docker"]
+    assert res["missing_skills"] == ["kubernetes"]
+    assert res["recommendations"]
+
+
+def test_prepare_application_pack_and_template(tmp_path: Path) -> None:
+    pack = prepare_application_pack(
+        output_dir="applications/acme",
+        candidate_name="Alice Zhang",
+        job_title="Staff Backend Engineer",
+        company="Acme AI",
+        summary="Built low-latency Python and Rust distributed services.",
+        tailored_bullets=["Cut p99 API latency by 42%", "Led MCP platform rollout"],
+        skills=["Python", "Rust", "Docker"],
+        workspace_root=tmp_path,
+    )
+    assert pack["ok"] is True
+    assert Path(pack["resume_path"]).is_file()
+    assert Path(pack["cover_letter_path"]).is_file()
+
+    tpl = tmp_path / "tpl.docx"
+    tdoc = Document()
+    tdoc.add_paragraph("{{candidate_name}} - {{job_title}} at {{company}}")
+    tdoc.save(tpl)
+    filled = prepare_application_pack(
+        output_dir="applications/acme_tpl",
+        candidate_name="Alice Zhang",
+        job_title="Staff Engineer",
+        company="Beta Corp",
+        summary="Summary text",
+        tailored_bullets=["Bullet 1"],
+        template_path="tpl.docx",
+        workspace_root=tmp_path,
+    )
+    assert filled["template_placeholders_replaced"] == 3
+    out_doc = Document(filled["resume_path"])
+    assert out_doc.paragraphs[0].text == "Alice Zhang - Staff Engineer at Beta Corp"
+
+
+def test_track_application_sqlite_lifecycle(tmp_path: Path) -> None:
+    added = track_application(
+        action="add",
+        company="Acme AI",
+        job_title="Backend Engineer",
+        status="saved",
+        match_score=85.0,
+        workspace_root=tmp_path,
+    )
+    app_id = added["id"]
+    assert added["ok"] is True
+
+    updated = track_application(
+        action="update_status",
+        application_id=app_id,
+        status="interviewing",
+        notes="Phone screen scheduled",
+        workspace_root=tmp_path,
+    )
+    assert updated["ok"] is True
+
+    listed = track_application(action="list", workspace_root=tmp_path)
+    assert listed["count"] == 1
+    assert listed["applications"][0]["status"] == "interviewing"
+
+    stats = track_application(action="stats", workspace_root=tmp_path)
+    assert stats["total"] == 1
+    assert stats["by_status"]["interviewing"] == 1
+
+
+def test_bearer_auth_and_jsonrpc_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(SystemExit):
+        server_main(["--transport", "streamable-http", "--host", "0.0.0.0"])
+
+    async def dummy_app(_scope: Any, _receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    wrapped = _wrap_bearer_auth(dummy_app, "career-secret")
+
+    async def _call(auth_header: str | None) -> int:
+        statuses: list[int] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b""}
+
+        async def send(msg: dict[str, Any]) -> None:
+            if msg["type"] == "http.response.start":
+                statuses.append(msg["status"])
+
+        headers = [(b"authorization", auth_header.encode())] if auth_header else []
+        await wrapped({"type": "http", "headers": headers}, receive, send)
+        return statuses[0]
+
+    assert asyncio.run(_call(None)) == 401
+    assert asyncio.run(_call("Bearer career-secret")) == 200
+
+    monkeypatch.setenv("CAREER_WORKSPACE", str(tmp_path))
+    resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert resp is not None
+    names = {t["name"] for t in resp["result"]["tools"]}
+    assert "career_match_jd" in names
+    assert "career_track_application" in names
+    assert "career_ingest_jobs" in names
+
+
+def test_ingest_job_postings_rss_json_and_offline_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CAREER_NETWORK", raising=False)
+    blocked = ingest_job_postings(source_url="https://example.com/jobs.rss", workspace_root=tmp_path)
+    assert blocked["ok"] is False
+    assert blocked["error"] == "network_disabled"
+
+    rss = """<?xml version="1.0"?>
+    <rss><channel><item>
+      <title>Staff Rust Engineer</title>
+      <link>https://example.com/jobs/1</link>
+      <author>Arthera</author>
+      <description>Build distributed systems in Rust, Python, and Docker.</description>
+    </item></channel></rss>"""
+    rss_file = tmp_path / "jobs.xml"
+    rss_file.write_text(rss, encoding="utf-8")
+    rss_res = ingest_job_postings(source_path="jobs.xml", workspace_root=tmp_path)
+    assert rss_res["ok"] is True
+    assert rss_res["count"] == 1
+    assert rss_res["jobs"][0]["title"] == "Staff Rust Engineer"
+    assert {"rust", "python", "docker"}.issubset(set(rss_res["jobs"][0]["skills"]))
+
+    json_res = ingest_job_postings(
+        raw_content=json.dumps([
+            {"title": "AI Engineer", "company": "Beta", "description": "Python, FastAPI, MCP"}
+        ])
+    )
+    assert json_res["ok"] is True
+    assert json_res["jobs"][0]["company"] == "Beta"
+    assert "mcp" in json_res["jobs"][0]["skills"]

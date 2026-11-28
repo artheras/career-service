@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arthera-career"
+version = "0.1.0"
+description = "Standalone Career Copilot MCP server for resume parsing, deterministic JD matching, tailored DOCX pack generation, and SQLite application tracking."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "mcp>=1.0.0",
+  "python-docx>=1.1.2",
+  "uvicorn>=0.29.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+arthera-career = "arthera_career.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

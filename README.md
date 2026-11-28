@@ -1,1 +1,81 @@
-# career-service
+# Arthera Career Copilot (`career-service`)
+
+Standalone Career Copilot MCP server for **honest resume parsing**, **deterministic JD matching**, **tailored DOCX application pack generation**, **job feed ingestion**, and **SQLite application tracking**.
+
+Designed to work seamlessly alongside [`artheras/arthera-doc-studio`](https://github.com/artheras/arthera-doc-studio) (for LibreOffice + Poppler visual layout QA of generated resumes) and `aria-code` / Claude / ChatGPT:
+
+```mermaid
+flowchart LR
+    A[Ingest Job Feeds<br/>RSS / JSON / Text] --> B[Parse Resume &<br/>Match JD]
+    B --> C[Generate Tailored<br/>Resume & Cover Letter DOCX]
+    C --> D[Visual QA via<br/>arthera-doc-studio]
+    D --> E[Track Applications<br/>SQLite Lifecycle]
+```
+
+---
+
+## MCP Tools Reference
+
+| Tool | Purpose | Key Inputs | Security / Offline Behavior |
+| :--- | :--- | :--- | :--- |
+| `career_ingest_jobs` | Parse RSS/Atom XML, JSON, or text job postings into normalized records + extracted skills | `source_path`, `source_url`, `raw_content`, `limit` | Remote URLs disabled unless `CAREER_NETWORK=1` |
+| `career_parse_resume` | Parse plain-text, Markdown, or `.docx` resumes into structured fields & skills | `resume_text`, `resume_path` | File paths confined to `CAREER_WORKSPACE` |
+| `career_match_jd` | Deterministically score resume-to-JD skill overlap & surface honest gap advice | `jd_text`, `resume_text` / `resume_path`, `job_title`, `company` | Pure local computation (`readOnlyHint`) |
+| `career_prepare_application_pack` | Generate `resume_*.docx` (from scratch or `{{placeholder}}` template) and `cover_letter_*.docx` | `output_dir`, `candidate_name`, `job_title`, `company`, `summary`, `tailored_bullets` | Output paths confined to `CAREER_WORKSPACE` |
+| `career_track_application` | Track job applications (`saved`, `applied`, `interviewing`, `offer`, `rejected`) in SQLite | `action` (`add`/`update_status`/`list`/`stats`), `company`, `job_title`, `status` | Stored at `CAREER_DB_PATH` inside workspace |
+
+---
+
+## Client Setup
+
+### 1. Local `stdio` (Claude Desktop, Claude Code, Codex CLI, `aria-code`)
+
+```bash
+pip install -e .
+```
+
+```json
+{
+  "mcpServers": {
+    "arthera-career": {
+      "command": "arthera-career",
+      "args": ["--transport", "stdio"],
+      "env": {
+        "CAREER_WORKSPACE": "/path/to/your/workspace"
+      }
+    }
+  }
+}
+```
+
+> **Note for `aria-code` users**: Cloning this repository alongside `aria-code` as `../career-service` (with a `.venv`) enables automatic MCP discovery by `aria-native`.
+
+### 2. Remote `streamable-http` (ChatGPT Connectors / Cloud Run)
+
+Non-loopback binds (`0.0.0.0`, etc.) **refuse to start** unless `--auth-token` or `CAREER_BEARER_TOKEN` is set:
+
+```bash
+CAREER_BEARER_TOKEN="replace-with-strong-secret" \
+CAREER_WORKSPACE="/workspace" \
+arthera-career --transport streamable-http --host 0.0.0.0 --port 8081
+```
+
+---
+
+## Environment & Security Model
+
+| Variable | Default | Behavior |
+| :--- | :--- | :--- |
+| `CAREER_WORKSPACE` | Current working directory | Confines all resume, template, feed, and output paths (`PermissionError` on traversal). |
+| `CAREER_DB_PATH` | `.arthera-career/applications.db` | SQLite application tracker path (also confined to `CAREER_WORKSPACE`). |
+| `CAREER_NETWORK` | `0` | Set to `1` to allow `career_ingest_jobs` to fetch remote `http(s)://` feeds. |
+| `CAREER_BEARER_TOKEN` | Unset | Required for non-loopback `streamable-http`; validated with `hmac.compare_digest`. |
+
+---
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+```
