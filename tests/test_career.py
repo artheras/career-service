@@ -255,3 +255,32 @@ def test_fetch_ats_jobs_greenhouse_lever_and_offline_guard(monkeypatch: pytest.M
     assert lever_res["ok"] is True
     assert lever_res["jobs"][0]["location"] == "Remote"
     assert {"python", "pytorch", "docker", "fastapi"}.issubset(set(lever_res["jobs"][0]["skills"]))
+
+    ashby_payload = json.dumps({
+        "jobs": [
+            {
+                "title": "Staff Backend Engineer",
+                "location": "New York",
+                "jobUrl": "https://jobs.ashbyhq.com/gamma/1",
+                "descriptionPlain": "Python, Go, PostgreSQL, and MCP.",
+            }
+        ]
+    })
+    ashby_res = fetch_ats_jobs(provider="ashby", board_token="gamma", raw_payload=ashby_payload)
+    assert ashby_res["ok"] is True
+    assert ashby_res["jobs"][0]["title"] == "Staff Backend Engineer"
+    assert {"python", "go", "postgresql", "mcp"}.issubset(set(ashby_res["jobs"][0]["skills"]))
+
+    alert_html = """
+    <html><body>
+      <p>New LinkedIn Job Alerts</p>
+      <a href="https://www.linkedin.com/jobs/view/12345">Senior Rust Systems Engineer</a>
+      <span>Acme Cloud - San Francisco - Rust, Go, Docker</span><br/>
+      <a href="https://www.linkedin.com/unsubscribe">Unsubscribe</a>
+    </body></html>
+    """
+    html_res = ingest_job_postings(raw_content=alert_html)
+    assert html_res["ok"] is True
+    assert html_res["count"] == 1
+    assert html_res["jobs"][0]["title"] == "Senior Rust Systems Engineer"
+    assert {"rust", "go", "docker"}.issubset(set(html_res["jobs"][0]["skills"]))

@@ -491,6 +491,34 @@ def ingest_job_postings(
                     "summary": desc[:400],
                 }
             )
+    elif content.startswith("<") and ("<html" in content[:400].lower() or "<a " in content.lower()) and "<rss" not in content[:400].lower() and "<feed" not in content[:400].lower():
+        seen_urls: set[str] = set()
+        link_re = re.compile(
+            r'<a\b[^>]*href=["\'](https?://[^"\']+)["\'][^>]*>(.*?)</a>',
+            re.IGNORECASE | re.DOTALL,
+        )
+        for m in link_re.finditer(content):
+            url = m.group(1).strip()
+            title = " ".join(re.sub(r"<[^>]+>", " ", m.group(2)).split()).strip()
+            if not title or len(title) < 4 or url in seen_urls:
+                continue
+            if any(skip in title.lower() for skip in ("unsubscribe", "privacy", "manage alerts", "view all", "help")):
+                continue
+            seen_urls.add(url)
+            window = re.sub(r"<[^>]+>", " ", content[m.end() : m.end() + 260])
+            snippet = " ".join(window.split())[:300]
+            jobs.append(
+                {
+                    "title": title[:160],
+                    "company": "",
+                    "location": "",
+                    "url": url,
+                    "skills": _extract_skills(f"{title}\n{snippet}"),
+                    "summary": snippet,
+                }
+            )
+            if len(jobs) >= max_items:
+                break
     elif content.startswith("<"):
         root = ET.fromstring(content)
         entries = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
@@ -547,18 +575,20 @@ def fetch_ats_jobs(
     limit: int = 20,
     raw_payload: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch and normalize public ATS job boards (Greenhouse or Lever)."""
+    """Fetch and normalize public ATS job boards (Greenhouse, Lever, or Ashby)."""
     prov = provider.strip().lower()
-    if prov not in {"greenhouse", "lever"}:
-        raise ValueError("provider must be 'greenhouse' or 'lever'.")
+    if prov not in {"greenhouse", "lever", "ashby"}:
+        raise ValueError("provider must be 'greenhouse', 'lever', or 'ashby'.")
     token = re.sub(r"[^A-Za-z0-9._-]", "", board_token.strip())
     if not token:
         raise ValueError("board_token must not be empty.")
 
     if prov == "greenhouse":
         endpoint = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"
-    else:
+    elif prov == "lever":
         endpoint = f"https://api.lever.co/v0/postings/{token}?mode=json"
+    else:
+        endpoint = f"https://api.ashbyhq.com/posting-api/job-board/{token}"
 
     payload_text = (raw_payload or "").strip()
     if not payload_text:
@@ -568,13 +598,18 @@ def fetch_ats_jobs(
                 "error": "network_disabled",
                 "provider": prov,
                 "endpoint": endpoint,
-                "message": "Set CAREER_NETWORK=1 to query live Greenhouse/Lever boards, or pass raw_payload.",
+                "message": "Set CAREER_NETWORK=1 to query live Greenhouse/Lever/Ashby boards, or pass raw_payload.",
             }
         with urllib.request.urlopen(endpoint, timeout=15) as resp:  # noqa: S310
             payload_text = resp.read().decode("utf-8", errors="replace").strip()
 
     parsed = json.loads(payload_text)
-    raw_items = parsed.get("jobs", []) if prov == "greenhouse" else parsed
+    if prov == "greenhouse":
+        raw_items = parsed.get("jobs", [])
+    elif prov == "ashby":
+        raw_items = parsed.get("jobs", [])
+    else:
+        raw_items = parsed
     if not isinstance(raw_items, list):
         raw_items = []
 
@@ -591,6 +626,15 @@ def fetch_ats_jobs(
             location = str(loc_obj.get("name") or "").strip() if isinstance(loc_obj, dict) else ""
             url = str(item.get("absolute_url") or "").strip()
             body = re.sub(r"<[^>]+>", " ", str(item.get("content") or ""))
+        elif prov == "ashby":
+            title = str(item.get("title") or "").strip()
+            location = str(item.get("location") or "").strip()
+            url = str(item.get("jobUrl") or item.get("applyUrl") or "").strip()
+            body = re.sub(
+                r"<[^>]+>",
+                " ",
+                str(item.get("descriptionPlain") or item.get("descriptionHtml") or ""),
+            )
         else:
             title = str(item.get("text") or "").strip()
             cats = item.get("categories") or {}
