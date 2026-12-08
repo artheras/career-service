@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 VALID_STATUSES = ("saved", "applied", "interviewing", "offer", "rejected")
 
@@ -346,22 +347,32 @@ def _get_db_path(db_path: str | Path | None, workspace_root: str | Path | None) 
 def _open_db(db_file: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_file))
     conn.row_factory = sqlite3.Row
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS applications (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            company TEXT NOT NULL,
-            job_title TEXT NOT NULL,
-            status TEXT NOT NULL,
-            match_score REAL,
-            resume_path TEXT,
-            notes TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
-    conn.commit()
+    try:
+        # Serialize schema changes so two processes can safely open a legacy DB.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS applications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company TEXT NOT NULL,
+                    job_title TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    match_score REAL,
+                    resume_path TEXT,
+                    notes TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    job_url TEXT
+                )
+                """
+            )
+            if not any(row["name"] == "job_url" for row in conn.execute("PRAGMA table_info(applications)")):
+                conn.execute("ALTER TABLE applications ADD COLUMN job_url TEXT")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS applications_job_url_idx ON applications(job_url)")
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -375,6 +386,7 @@ def track_application(
     match_score: float | None = None,
     resume_path: str | None = None,
     notes: str | None = None,
+    job_url: str | None = None,
     db_path: str | Path | None = None,
     workspace_root: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -382,22 +394,44 @@ def track_application(
     if status not in VALID_STATUSES:
         raise ValueError(f"Invalid status '{status}'. Expected one of: {', '.join(VALID_STATUSES)}.")
 
+    if action == "add" and (not company or not job_title):
+        raise ValueError("company and job_title are required for action='add'.")
+    posting_url = (job_url or "").strip() or None
+    if posting_url is not None:
+        if action != "add":
+            raise ValueError("job_url is only accepted for action='add'.")
+        parsed = urlsplit(posting_url)
+        if parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username is not None:
+            raise ValueError("job_url must be an absolute HTTP(S) URL without credentials.")
+
     db_file = _get_db_path(db_path, workspace_root)
     now = datetime.now(timezone.utc).isoformat()
     conn = _open_db(db_file)
     try:
         if action == "add":
-            if not company or not job_title:
-                raise ValueError("company and job_title are required for action='add'.")
-            cur = conn.execute(
-                """
-                INSERT INTO applications (company, job_title, status, match_score, resume_path, notes, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (company, job_title, status, match_score, resume_path, notes, now, now),
-            )
-            conn.commit()
-            return {"ok": True, "action": "add", "id": cur.lastrowid, "db_path": str(db_file)}
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO applications (
+                        company, job_title, status, match_score, resume_path, notes,
+                        created_at, updated_at, job_url
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(job_url) DO NOTHING
+                    """,
+                    (company, job_title, status, match_score, resume_path, notes, now, now, posting_url),
+                )
+                deduplicated = cur.rowcount == 0
+                if deduplicated:
+                    application_id = conn.execute(
+                        "SELECT id FROM applications WHERE job_url = ?", (posting_url,)
+                    ).fetchone()["id"]
+                else:
+                    application_id = cur.lastrowid
+            return {
+                "ok": True, "action": "add", "id": application_id,
+                "db_path": str(db_file), "deduplicated": deduplicated,
+            }
 
         if action == "update_status":
             if application_id is None:

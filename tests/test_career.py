@@ -330,3 +330,79 @@ def test_mcp_accepts_inline_json_feeds(raw: str | dict[str, Any] | list[Any]) ->
     result = asyncio.run(client.call_tool("career_ingest_jobs", {"raw_content": raw}))
     assert result[1]["count"] == 0
     assert result[1]["jobs"] == []
+
+
+def test_application_retry_keeps_original_status_and_notes(tmp_path: Path) -> None:
+    args = {
+        "action": "add", "company": "Example Lab", "job_title": "Research Engineer",
+        "job_url": "https://example.com/jobs/7?locale=en#details",
+        "workspace_root": tmp_path,
+    }
+    first = track_application(**args)
+    assert first["deduplicated"] is False
+    track_application(
+        action="update_status", application_id=first["id"], status="interviewing",
+        notes="Second round", workspace_root=tmp_path,
+    )
+    retry = track_application(**{**args, "job_url": " " + args["job_url"] + " ", "notes": "Retry"})
+    different = track_application(**{**args, "job_url": "https://example.com/jobs/8"})
+    assert retry["id"] == first["id"]
+    assert retry["deduplicated"] is True
+    assert different["id"] != first["id"]
+    applications = track_application(action="list", workspace_root=tmp_path)["applications"]
+    original = next(application for application in applications if application["id"] == first["id"])
+    assert len(applications) == 2
+    assert original["status"] == "interviewing"
+    assert original["notes"] == "Second round"
+    assert original["job_url"] == args["job_url"]
+
+
+def test_application_url_migration_and_unkeyed_entries(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("""CREATE TABLE applications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL,
+            job_title TEXT NOT NULL, status TEXT NOT NULL, match_score REAL,
+            resume_path TEXT, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        conn.execute("""INSERT INTO applications (company, job_title, status, created_at, updated_at)
+                     VALUES ('Example Lab', 'Analyst', 'saved', '2020-01-01', '2020-01-01')""")
+    common = {"db_path": path, "workspace_root": tmp_path}
+    first = track_application(action="add", company="Example Lab", job_title="Analyst", **common)
+    second = track_application(action="add", company="Example Lab", job_title="Analyst", **common)
+    assert first["id"] != second["id"]
+    applications = track_application(action="list", **common)["applications"]
+    assert len(applications) == 3
+    assert all(application["job_url"] is None for application in applications)
+    assert next(a for a in applications if a["id"] == 1)["created_at"] == "2020-01-01"
+
+
+def test_mcp_application_url_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arthera_career.server import create_fastmcp_server
+
+    monkeypatch.setenv("CAREER_WORKSPACE", str(tmp_path))
+    mcp = create_fastmcp_server()
+    payload = {"action": "add", "company": "Example Lab", "job_title": "Analyst", "job_url": "https://example.com/jobs/51"}
+    first = asyncio.run(mcp.call_tool("career_track_application", payload))[1]
+    again = asyncio.run(mcp.call_tool("career_track_application", payload))[1]
+    assert first["id"] == again["id"]
+    assert again["deduplicated"] is True
+
+
+
+def test_parallel_application_retries_return_one_row(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def add(_: int) -> dict[str, Any]:
+        return track_application(
+            action="add", company="Example Lab", job_title="Analyst",
+            job_url="https://example.com/jobs/9", workspace_root=tmp_path,
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(add, range(8)))
+    assert len({result["id"] for result in results}) == 1
+    assert sum(not result["deduplicated"] for result in results) == 1
+    assert track_application(action="list", workspace_root=tmp_path)["count"] == 1
