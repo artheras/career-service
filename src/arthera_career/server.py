@@ -86,6 +86,7 @@ TOOL_DISPATCHERS: dict[str, Any] = {
         match_score=args.get("match_score"),
         resume_path=args.get("resume_path"),
         notes=args.get("notes"),
+        job_url=args.get("job_url"),
         db_path=args.get("db_path"),
         workspace_root=args.get("workspace_root"),
     ),
@@ -173,7 +174,7 @@ def create_fastmcp_server() -> Any:
 
     @mcp.tool(
         name="career_track_application",
-        description="Track job applications (add, update_status, list, stats) in a local SQLite database.",
+        description="Track job applications in local SQLite. For add, pass the posting job_url to make retries reuse its existing record.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
     )
     def career_track_application_tool(
@@ -185,6 +186,7 @@ def create_fastmcp_server() -> Any:
         match_score: float | None = None,
         resume_path: str | None = None,
         notes: str | None = None,
+        job_url: str | None = None,
     ) -> dict[str, Any]:
         return track_application(
             action=action,
@@ -195,6 +197,7 @@ def create_fastmcp_server() -> Any:
             match_score=match_score,
             resume_path=resume_path,
             notes=notes,
+            job_url=job_url,
         )
 
     @mcp.tool(

@@ -32,6 +32,27 @@ Atom feeds the job link is the alternate link, not the feed's self link.
 
 ---
 
+## Save a posting from an imported feed
+
+Pass the posting's public URL from `career_ingest_jobs` or
+`career_fetch_ats_jobs` into `career_track_application`:
+
+```json
+{
+  "action": "add",
+  "company": "Example Lab",
+  "job_title": "Research Engineer",
+  "job_url": "https://example.com/jobs/51"
+}
+```
+
+Re-saving the same URL returns the existing application ID with
+`deduplicated: true`; it does not reset its status, score, or notes. Use that
+ID with `action: "update_status"` when the application advances. URLs are
+matched exactly after trimming surrounding whitespace, and are stored locally,
+not fetched. Entries without a URL keep their prior behavior, and existing
+tracker databases are upgraded without changing stored applications.
+
 ## Client Setup
 
 ### 1. Local `stdio` (Claude Desktop, Claude Code, Codex CLI, `aria-code`)
