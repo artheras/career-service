@@ -205,7 +205,7 @@ def create_fastmcp_server() -> Any:
     def career_ingest_jobs_tool(
         source_path: str | None = None,
         source_url: str | None = None,
-        raw_content: str | None = None,
+        raw_content: str | dict[str, Any] | list[Any] | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
         return ingest_job_postings(

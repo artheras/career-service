@@ -9,7 +9,7 @@ description = "Standalone Career Copilot MCP server for resume parsing, determin
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "mcp>=1.0.0",
+  "mcp>=1.29,<2",
   "python-docx>=1.1.2",
   "uvicorn>=0.29.0",
 ]

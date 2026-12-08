@@ -441,12 +441,16 @@ def ingest_job_postings(
     *,
     source_path: str | Path | None = None,
     source_url: str | None = None,
-    raw_content: str | None = None,
+    raw_content: str | dict[str, Any] | list[Any] | None = None,
     limit: int = 20,
     workspace_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Ingest and normalize job postings from RSS/Atom XML, JSON, or text feeds."""
-    content = (raw_content or "").strip()
+    # FastMCP may pre-decode inline JSON before it invokes the tool.
+    if isinstance(raw_content, (dict, list)):
+        content = json.dumps(raw_content)
+    else:
+        content = (raw_content or "").strip()
     origin = "inline"
 
     if not content and source_path:
@@ -476,21 +480,35 @@ def ingest_job_postings(
 
     if content.startswith("[") or content.startswith("{"):
         parsed = json.loads(content)
-        items = parsed if isinstance(parsed, list) else parsed.get("jobs") or parsed.get("items") or [parsed]
-        for item in items[:max_items]:
+        if isinstance(parsed, list):
+            items = parsed
+        elif "jobs" in parsed:
+            items = parsed["jobs"]
+        elif "items" in parsed:
+            items = parsed["items"]
+        else:
+            items = [parsed]
+        if not isinstance(items, list):
+            raise ValueError("JSON feed 'jobs' or 'items' must be an array.")
+        for item in items:
             if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
                 continue
             desc = str(item.get("description") or item.get("summary") or "")
             jobs.append(
                 {
-                    "title": str(item.get("title") or "").strip(),
+                    "title": title,
                     "company": str(item.get("company") or "").strip(),
                     "location": str(item.get("location") or "").strip(),
                     "url": str(item.get("url") or item.get("link") or "").strip(),
-                    "skills": _extract_skills(f"{item.get('title', '')}\n{desc}"),
+                    "skills": _extract_skills(f"{title}\n{desc}"),
                     "summary": desc[:400],
                 }
             )
+            if len(jobs) >= max_items:
+                break
     elif content.startswith("<") and ("<html" in content[:400].lower() or "<a " in content.lower()) and "<rss" not in content[:400].lower() and "<feed" not in content[:400].lower():
         seen_urls: set[str] = set()
         link_re = re.compile(
@@ -531,16 +549,24 @@ def ingest_job_postings(
 
             title = _child("title")
             desc = re.sub(r"<[^>]+>", " ", _child("description") or _child("summary") or _child("content"))
-            link_el = entry.find("link")
-            if link_el is None:
-                link_el = entry.find("{http://www.w3.org/2005/Atom}link")
+            atom = "{http://www.w3.org/2005/Atom}"
+            links = entry.findall("link") + entry.findall(f"{atom}link")
             link = ""
-            if link_el is not None:
-                link = (link_el.text or link_el.attrib.get("href") or "").strip()
+            for candidate in links:
+                if candidate.get("rel", "alternate") != "alternate":
+                    continue
+                link = (candidate.get("href") or candidate.text or "").strip()
+                if link:
+                    break
+            company = (
+                (entry.findtext(f"{atom}author/{atom}name") or "").strip()
+                or _child("author")
+                or _child("company")
+            )
             jobs.append(
                 {
                     "title": title,
-                    "company": _child("author") or _child("company"),
+                    "company": company,
                     "location": "",
                     "url": link,
                     "skills": _extract_skills(f"{title}\n{desc}"),
