@@ -16,6 +16,12 @@ flowchart LR
 
 ## MCP Tools Reference
 
+Inline JSON feeds can be sent as text, objects, or arrays. Empty JSON job
+arrays return no jobs. The JSON ingest limit counts valid
+postings rather than raw feed rows; entries without a title are skipped. For
+Atom feeds the job link is the alternate link, not the feed's self link.
+
+
 | Tool | Purpose | Key Inputs | Security / Offline Behavior |
 | :--- | :--- | :--- | :--- |
 | `career_ingest_jobs` | Parse RSS/Atom XML, JSON, or text job postings into normalized records + extracted skills | `source_path`, `source_url`, `raw_content`, `limit` | Remote URLs disabled unless `CAREER_NETWORK=1` |

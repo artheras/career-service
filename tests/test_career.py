@@ -284,3 +284,49 @@ def test_fetch_ats_jobs_greenhouse_lever_and_offline_guard(monkeypatch: pytest.M
     assert html_res["count"] == 1
     assert html_res["jobs"][0]["title"] == "Senior Rust Systems Engineer"
     assert {"rust", "go", "docker"}.issubset(set(html_res["jobs"][0]["skills"]))
+
+
+@pytest.mark.parametrize("envelope", ["jobs", "items"])
+def test_ingest_preserves_empty_json_feeds(envelope: str) -> None:
+    result = ingest_job_postings(raw_content=json.dumps({envelope: []}))
+    assert result["count"] == 0
+    assert result["jobs"] == []
+
+
+def test_ingest_json_limit_counts_only_normalized_postings() -> None:
+    result = ingest_job_postings(
+        raw_content=json.dumps({"jobs": [None, {"title": "  "}, {"title": " Engineer "}, {"title": "Later"}]}),
+        limit=1,
+    )
+    assert [job["title"] for job in result["jobs"]] == ["Engineer"]
+
+
+def test_ingest_atom_uses_alternate_posting_link_and_author_name() -> None:
+    result = ingest_job_postings(raw_content="""
+      <feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <title>Research Engineer</title>
+        <link rel="self" href="https://example.com/feed/1"/>
+        <link rel="alternate" href="https://example.com/jobs/1"/>
+        <author><name>Example Lab</name></author>
+        <summary>Research with Python.</summary>
+      </entry></feed>
+    """)
+    assert result["count"] == 1
+    assert result["jobs"][0]["url"] == "https://example.com/jobs/1"
+    assert result["jobs"][0]["company"] == "Example Lab"
+
+
+def test_sdk_can_build_streamable_http_app() -> None:
+    from arthera_career.server import create_fastmcp_server
+
+    assert callable(create_fastmcp_server().streamable_http_app())
+
+
+@pytest.mark.parametrize("raw", ['{"jobs":[]}', {"jobs": []}, []])
+def test_mcp_accepts_inline_json_feeds(raw: str | dict[str, Any] | list[Any]) -> None:
+    from arthera_career.server import create_fastmcp_server
+
+    client = create_fastmcp_server()
+    result = asyncio.run(client.call_tool("career_ingest_jobs", {"raw_content": raw}))
+    assert result[1]["count"] == 0
+    assert result[1]["jobs"] == []
