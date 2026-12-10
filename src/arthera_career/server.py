@@ -15,6 +15,7 @@ from .career_ops import (
     prepare_application_pack,
     track_application,
 )
+from .role_review import ROLE_REVIEW_DESCRIPTION, ROLE_REVIEW_TOOL, review_role_evidence
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -65,6 +66,7 @@ TOOL_DISPATCHERS: dict[str, Any] = {
         company=args.get("company"),
         workspace_root=args.get("workspace_root"),
     ),
+    ROLE_REVIEW_TOOL: lambda args: review_role_evidence(**args),
     "career_prepare_application_pack": lambda args: prepare_application_pack(
         output_dir=args["output_dir"],
         candidate_name=args["candidate_name"],
@@ -107,7 +109,7 @@ TOOL_DISPATCHERS: dict[str, Any] = {
 }
 
 
-def create_fastmcp_server() -> Any:
+def create_fastmcp_server(*, local_stdio: bool = False) -> Any:
     from mcp.server.fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
@@ -143,6 +145,20 @@ def create_fastmcp_server() -> Any:
             job_title=job_title,
             company=company,
         )
+
+    if local_stdio:
+
+        @mcp.tool(
+            name=ROLE_REVIEW_TOOL,
+            description=ROLE_REVIEW_DESCRIPTION,
+            annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False),
+        )
+        def career_review_role_evidence_tool(
+            posting_text: str, resume_text: str, requirements: list[dict[str, Any]],
+        ) -> dict[str, Any]:
+            return review_role_evidence(
+                posting_text=posting_text, resume_text=resume_text, requirements=requirements,
+            )
 
     @mcp.tool(
         name="career_prepare_application_pack",
@@ -258,7 +274,11 @@ def handle_jsonrpc_message(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if method == "tools/list":
         tools = [
-            {"name": name, "description": name, "inputSchema": {"type": "object"}}
+            {
+                "name": name,
+                "description": ROLE_REVIEW_DESCRIPTION if name == ROLE_REVIEW_TOOL else name,
+                "inputSchema": {"type": "object"},
+            }
             for name in TOOL_DISPATCHERS
         ]
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
@@ -326,7 +346,7 @@ def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
     if args.transport == "stdio":
         try:
-            mcp = create_fastmcp_server()
+            mcp = create_fastmcp_server(local_stdio=True)
             mcp.run(transport="stdio")
         except ImportError:
             _run_stdio_fallback()
