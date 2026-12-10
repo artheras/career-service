@@ -67,6 +67,25 @@ evidence separate. Omit requirements (or pass `[]`) for a role you haven't
 reviewed yet; this is distinct from selecting a requirement but citing no
 resume evidence. There are no scores, rankings, or applications sent.
 
+### Print a reusable application-preparation checklist
+
+From a local checkout with the package installed, run:
+
+```sh
+arthera-career-prep examples/application-prep.json
+```
+
+One manifest keeps a single resume and your selected requirements for 2–5
+postings. One run prints a Markdown checklist with exact posting and resume
+quotes, line numbers, and source fingerprints. Reuse the manifest instead of
+rebuilding each checklist when you update evidence. The synthetic example
+has two reviewed roles and one unreviewed role; one reviewed requirement has
+no evidence selected, and nothing ranks those roles or judges eligibility.
+The command reads only the specified UTF-8 JSON inside `CAREER_WORKSPACE`
+(default: current directory), and prints to stdout without creating or
+overwriting a report. The output contains selected resume excerpts: review
+it before sharing.
+
 ## Save a posting from an imported feed
 
 Pass the posting's public URL from `career_ingest_jobs` or

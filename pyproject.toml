@@ -21,6 +21,7 @@ dev = [
 
 [project.scripts]
 arthera-career = "arthera_career.server:main"
+arthera-career-prep = "arthera_career.prep_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

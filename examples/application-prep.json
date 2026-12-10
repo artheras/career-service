@@ -1,0 +1,22 @@
+{
+  "resume_text": "Synthetic applicant\nAutomated weekly reports in Python for a student project.\nPrepared monthly inventory notes for a student society.",
+  "postings": [
+    {
+      "label": "Example Lab · Reporting Analyst",
+      "posting_text": "Reporting Analyst\nAutomate weekly reporting.\nExplain model validation assumptions.",
+      "requirements": [
+        {"posting_line": 2, "kind": "required", "resume_lines": [2]},
+        {"posting_line": 3, "kind": "preferred"}
+      ]
+    },
+    {
+      "label": "Example Warehouse · Operations Assistant",
+      "posting_text": "Operations Assistant\nPrepare regular inventory notes.",
+      "requirements": [{"posting_line": 2, "kind": "required", "resume_lines": [3]}]
+    },
+    {
+      "label": "Example Studio · Project Assistant",
+      "posting_text": "Project Assistant\nPrepare a project handover."
+    }
+  ]
+}
