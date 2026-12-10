@@ -15,7 +15,14 @@ from .career_ops import (
     prepare_application_pack,
     track_application,
 )
-from .role_review import ROLE_REVIEW_DESCRIPTION, ROLE_REVIEW_TOOL, review_role_evidence
+from .role_review import (
+    ROLE_REVIEW_DESCRIPTION,
+    ROLE_REVIEW_TOOL,
+    ROLE_SHORTLIST_DESCRIPTION,
+    ROLE_SHORTLIST_TOOL,
+    review_role_evidence,
+    review_role_shortlist,
+)
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -67,6 +74,7 @@ TOOL_DISPATCHERS: dict[str, Any] = {
         workspace_root=args.get("workspace_root"),
     ),
     ROLE_REVIEW_TOOL: lambda args: review_role_evidence(**args),
+    ROLE_SHORTLIST_TOOL: lambda args: review_role_shortlist(**args),
     "career_prepare_application_pack": lambda args: prepare_application_pack(
         output_dir=args["output_dir"],
         candidate_name=args["candidate_name"],
@@ -159,6 +167,16 @@ def create_fastmcp_server(*, local_stdio: bool = False) -> Any:
             return review_role_evidence(
                 posting_text=posting_text, resume_text=resume_text, requirements=requirements,
             )
+
+        @mcp.tool(
+            name=ROLE_SHORTLIST_TOOL,
+            description=ROLE_SHORTLIST_DESCRIPTION,
+            annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False),
+        )
+        def career_review_role_shortlist_tool(
+            postings: list[dict[str, Any]], resume_text: str,
+        ) -> dict[str, Any]:
+            return review_role_shortlist(postings=postings, resume_text=resume_text)
 
     @mcp.tool(
         name="career_prepare_application_pack",
@@ -276,7 +294,10 @@ def handle_jsonrpc_message(payload: dict[str, Any]) -> dict[str, Any] | None:
         tools = [
             {
                 "name": name,
-                "description": ROLE_REVIEW_DESCRIPTION if name == ROLE_REVIEW_TOOL else name,
+                "description": {
+                    ROLE_REVIEW_TOOL: ROLE_REVIEW_DESCRIPTION,
+                    ROLE_SHORTLIST_TOOL: ROLE_SHORTLIST_DESCRIPTION,
+                }.get(name, name),
                 "inputSchema": {"type": "object"},
             }
             for name in TOOL_DISPATCHERS

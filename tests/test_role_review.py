@@ -7,7 +7,12 @@ import sys
 
 import pytest
 
-from arthera_career.role_review import ROLE_REVIEW_TOOL, review_role_evidence
+from arthera_career.role_review import (
+    ROLE_REVIEW_TOOL,
+    ROLE_SHORTLIST_TOOL,
+    review_role_evidence,
+    review_role_shortlist,
+)
 from arthera_career.server import create_fastmcp_server, handle_jsonrpc_message
 
 
@@ -71,7 +76,7 @@ def test_size_limits_for_unicode_inputs() -> None:
 
 def test_tool_is_not_registered_for_http_by_default() -> None:
     names = {tool.name for tool in asyncio.run(create_fastmcp_server().list_tools())}
-    assert ROLE_REVIEW_TOOL not in names
+    assert {ROLE_REVIEW_TOOL, ROLE_SHORTLIST_TOOL}.isdisjoint(names)
     assert {"career_match_jd", "career_track_application"} <= names
 
 
@@ -103,6 +108,67 @@ def test_installed_stdio_console_script_returns_only_selected_quotes(tmp_path: P
                 result = await session.call_tool(ROLE_REVIEW_TOOL, ARGS)
                 assert not result.isError
                 assert result.structuredContent == review_role_evidence(**ARGS)
+                shortlist = next(tool for tool in tools.tools if tool.name == ROLE_SHORTLIST_TOOL)
+                assert shortlist.annotations.readOnlyHint and shortlist.annotations.openWorldHint is False
+                result = await session.call_tool(ROLE_SHORTLIST_TOOL, SHORTLIST_ARGS)
+                assert not result.isError
+                assert result.structuredContent == review_role_shortlist(**SHORTLIST_ARGS)
+
 
     asyncio.run(asyncio.wait_for(call(), timeout=15))
     assert not list(tmp_path.iterdir())
+
+
+SHORTLIST_ARGS = {
+    "resume_text": RESUME,
+    "postings": [
+        {"label": "C: not reviewed", "posting_text": "Team C\nSkill C"},
+        {"label": "B: selected", "posting_text": "Team B\r\nSkill B\r\nSkill D",
+         "requirements": [{"posting_line": 2, "resume_lines": [3]}, {"posting_line": 3}]},
+        {"label": "A: selected", "posting_text": "Team A\nSkill A",
+         "requirements": [{"posting_line": 2, "resume_lines": [4]}]},
+    ],
+}
+
+
+def test_shortlist_preserves_order_and_separates_unreviewed_from_no_citation() -> None:
+    result = review_role_shortlist(**SHORTLIST_ARGS)
+    first, second, third = result["postings"]
+    assert [row["input_order"] for row in result["postings"]] == [1, 2, 3]
+    assert [row["label_as_provided"][0] for row in result["postings"]] == ["C", "B", "A"]
+    assert first["review_state"] == "not_reviewed" and first["requirements"] == []
+    assert second["review_state"] == "requirements_selected"
+    assert second["requirements"][1]["review_state"] == "no_evidence_selected"
+    assert second["requirements"][0]["citations"] == [{"line": 3, "quote": "  用 Python 自动生成周报  "}]
+    assert third["requirements"][0]["requirement"]["quote"] == "Skill A"
+    assert third["requirements"][0]["citations"] == [{"line": 4, "quote": "No logistics experience yet"}]
+    assert second["posting_sha256"] == hashlib.sha256(b"Team B\r\nSkill B\r\nSkill D").hexdigest()
+    assert "private-contact" not in json.dumps(result)
+    assert "match_score" not in json.dumps(result)
+    assert "Skill C" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("postings", [
+    [],
+    SHORTLIST_ARGS["postings"][:1],
+    SHORTLIST_ARGS["postings"] * 2,
+    [SHORTLIST_ARGS["postings"][0], {"label": "B", "posting_text": ""}],
+    [SHORTLIST_ARGS["postings"][0], {"label": "B", "posting_text": "Text", "requirements": None}],
+    [SHORTLIST_ARGS["postings"][0], {"label": "B", "source_url": "https://example.test/jobs/1"}],
+    [SHORTLIST_ARGS["postings"][0], {"label": "B", "posting_text": "Text",
+                                    "requirements": [{"posting_line": 2}]}],
+    [SHORTLIST_ARGS["postings"][0], {"label": "B", "posting_text": "Text",
+                                    "requirements": [{"posting_line": 1, "resume_lines": [99]}]}],
+])
+def test_shortlist_invalid_shape_or_citation_fails_without_partial_review(postings) -> None:
+    with pytest.raises(ValueError):
+        review_role_shortlist(postings=postings, resume_text=RESUME)
+
+
+def test_shortlist_fallback_matches_direct_result() -> None:
+    response = handle_jsonrpc_message({"id": 2, "method": "tools/call", "params": {
+        "name": ROLE_SHORTLIST_TOOL,
+        "arguments": SHORTLIST_ARGS,
+    }})
+    assert response is not None
+    assert json.loads(response["result"]["content"][0]["text"]) == review_role_shortlist(**SHORTLIST_ARGS)
