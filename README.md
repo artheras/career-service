@@ -58,6 +58,15 @@ fingerprints of both texts. The tool is not exposed over streamable HTTP.
 No model or provider is called by the service; use a local MCP client with a
 local model if your sources must stay on-device.
 
+To review a shortlist rather than one role, use `career_review_role_shortlist`
+over local stdio. Pass one `resume_text` and a `postings` array of
+2–5 objects. Every posting has a `label`, `posting_text` and an optional
+`requirements` array using the same line-reference fields as above.
+The result preserves your input order and keeps each posting's selected
+evidence separate. Omit requirements (or pass `[]`) for a role you haven't
+reviewed yet; this is distinct from selecting a requirement but citing no
+resume evidence. There are no scores, rankings, or applications sent.
+
 ## Save a posting from an imported feed
 
 Pass the posting's public URL from `career_ingest_jobs` or
