@@ -32,6 +32,32 @@ Atom feeds the job link is the alternate link, not the feed's self link.
 
 ---
 
+## Compare a role with resume evidence locally
+
+Use the local stdio tool `career_review_role_evidence` to prepare a manual
+application review. Paste only selected text you are comfortable passing to
+your MCP client, then reference the exact lines (1-based, including blank
+lines). Example input:
+
+```json
+{
+  "posting_text": "Data analyst\nRequired: Automate weekly reports\nPreferred: Warehouse logistics",
+  "resume_text": "Built weekly reports in Python for a student project.",
+  "requirements": [
+    {"posting_line": 2, "kind": "required", "resume_lines": [1]},
+    {"posting_line": 3, "kind": "preferred"}
+  ]
+}
+```
+
+The first item returns the citation for you to verify, not a finding that the
+requirement is met. The second returns `no_evidence_selected`, not an
+eligibility judgment. Review the original span before adapting a resume;
+nothing is written, published, scored, or submitted. The result includes
+fingerprints of both texts. The tool is not exposed over streamable HTTP.
+No model or provider is called by the service; use a local MCP client with a
+local model if your sources must stay on-device.
+
 ## Save a posting from an imported feed
 
 Pass the posting's public URL from `career_ingest_jobs` or
